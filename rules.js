@@ -93,9 +93,18 @@ const Rules = (() => {
 
   // 'pass' / 'fail' for a reading against the range's size +/- the deviation;
   // null when they can't all be read as numbers, or their units can't be compared
+  // A range whose size isn't a number (a thread plug named by its thread, or blank) checked
+  // against a tolerance in turns ('+/- 1/2 T'): measured from Flush (helpers.py _flush_if_turns)
+  function flushIfTurns(nominal, deviation) {
+    if (nominal === null && deviation && typeof deviation === "object" && !deviation.percent
+        && (UNITS[deviation.unit] || [])[0] === "turns") return [0, "turns"];
+    return nominal;
+  }
+
   function toleranceResult(nominalText, readingText, deviation) {
-    const nominal = measurementParts(nominalText), reading = measurementParts(readingText);
+    const reading = measurementParts(readingText);
     if (typeof deviation === "number") deviation = { plus: deviation, minus: deviation, unit: null, percent: false };
+    const nominal = flushIfTurns(measurementParts(nominalText), deviation);
     if (deviation === null || deviation === undefined || nominal === null || reading === null) return null;
     const unit = nominal[1] || reading[1] || deviation.unit;
     const size = convert(nominal[0], nominal[1], unit), value = convert(reading[0], reading[1], unit);
@@ -140,8 +149,9 @@ const Rules = (() => {
   // '1/4 turn over the limit' (a fraction when the reading is one). null when within, or unclear
   function pastLimit(nominalText, readingText, deviation) {
     if (toleranceResult(nominalText, readingText, deviation) !== "fail") return null;
-    const nominal = measurementParts(nominalText), reading = measurementParts(readingText);
+    const reading = measurementParts(readingText);
     if (typeof deviation === "number") deviation = { plus: deviation, minus: deviation, unit: null, percent: false };
+    const nominal = flushIfTurns(measurementParts(nominalText), deviation);
     const unit = nominal[1] || reading[1] || deviation.unit;
     const size = convert(nominal[0], nominal[1], unit), value = convert(reading[0], reading[1], unit);
     const [plus, minus] = deviation.percent
@@ -182,6 +192,33 @@ const Rules = (() => {
     if (!(rangeText || "").includes('"')) return reading;
     const text = (reading || "").trim();
     return new RegExp(`^[+-]?${NUMBER}$`).test(text) ? text + '"' : reading;
+  }
+
+  // The unit as written after a single size or a tolerance's first amount: '10 V' -> 'V', '2.000"' -> '"',
+  // '+/- 0.5mV' -> 'mV', '+/- 1/2 Turn' -> 'T', 'Flush' -> 'T'; null if none (helpers.py _typed_unit)
+  function typedUnit(text) {
+    if ((text || "").trim().toLowerCase() === "flush") return "T";
+    const m = new RegExp(String.raw`(?:${FRACTION}|${NUMBER})\s*([^\d\s+\-.\/±][^\d\/+]*?)\s*(?:$|\/|\+|-\s*[\d.])`).exec(text || "");
+    if (!m) return null;
+    const unit = m[1].trim();
+    return unitKey(unit) === "turns" ? "T" : unit;
+  }
+
+  // A reading typed as a plain number gets the range's unit - else (a range with none, or named by its
+  // thread) the tolerance's: 10.02 on a 10 V range -> '10.02 V', +.25 with '+/- 1/2 T' -> '+.25 T'.
+  // Anything else is left as typed; the range is never changed (helpers.py add_unit)
+  function addUnit(reading, rangeText, deviationText) {
+    const text = (reading || "").trim();
+    if (!new RegExp(String.raw`^[+-]?\s*(?:${FRACTION}|${NUMBER})$`).test(text)) return reading;
+    const size = measurementParts(rangeText);
+    let unit = size && size[1] ? typedUnit(rangeText) : null;
+    if (unit === null && (rangeText || "").includes('"')) unit = '"';      // (an inch span: 0" - 1")
+    if (unit === null && !(size && size[1])) {
+      const deviation = parseDeviation(deviationText);
+      if (deviation && deviation.unit && !deviation.percent) unit = typedUnit(deviationText);
+    }
+    if (!unit || unit === "%") return reading;
+    return ['"', "″"].includes(unit) ? text + unit : `${text} ${unit}`;
   }
 
   // Remarks starting with the word Pass or Fail -> ['pass'/'fail', the rest]; else [null, text]
@@ -305,7 +342,7 @@ const Rules = (() => {
     return found;
   }
 
-  return { parseMeasurement, parseDeviation, toleranceResult, calibrationResult, decimalPlaces, readingTooShort, outOfTolerance, pastLimit, readingGiven, addInchMark, splitLeadingResult,
+  return { parseMeasurement, parseDeviation, toleranceResult, calibrationResult, decimalPlaces, readingTooShort, outOfTolerance, pastLimit, readingGiven, addInchMark, addUnit, splitLeadingResult,
            remarksForResult, intervalIsNever, dueFromInterval, parseIso, today,
            toC, fromC, conditionNumber, tidy, toolRange, conditionProblems };
 })();

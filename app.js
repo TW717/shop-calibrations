@@ -19,7 +19,7 @@
   const STORE_WORK = "calcheck.work";        // the entries made here (locked)
   const STORE_WORK_INFO = "calcheck.workInfo";   // just {session, total, unsent}: readable before the PIN
   const FREE_TRIES = 5, WAIT_SECONDS = 60;
-  const APP_VERSION = "a36";                  // (shown on the login screen; the same as VERSION in sw.js)
+  const APP_VERSION = "a37";                  // (shown on the login screen; the same as VERSION in sw.js)
   const STATUSES = ["In Service", "Reference Only", "Damaged", "Removed from Service"];
 
   const app = document.getElementById("app");
@@ -1156,11 +1156,11 @@
       found.addEventListener("input", () => { autoResult(); syncAsLeft(); checkTolerance(); });
       adj.addEventListener("input", () => { autoResult(); syncAsLeft(); checkTolerance(); });
       rangeIn.addEventListener("input", () => { autoResult(); checkTolerance(); });
-      for (const [box, key] of [[found, "as_found"], [adj, "after_adj"]])     // 1.000 -> 1.000" (typed now only)
+      for (const [box, key] of [[found, "as_found"], [adj, "after_adj"]])     // 1.000 -> 1.000", 10.02 -> 10.02 V (typed now only)
         box.addEventListener("blur", () => {
           if (box.value === saved[key]) return;
           const followed = follow.on && adj.value === follow.value;
-          box.value = Rules.addInchMark(box.value, rangeIn.value);
+          box.value = Rules.addUnit(box.value, rangeIn.value, tool.deviation);
           if (followed && box === adj) follow.value = adj.value;            // (still following, inch mark and all)
           if (box === found) syncAsLeft();
         });
@@ -1263,7 +1263,7 @@
       errors.replaceChildren();
       for (const c of cards)
         for (const [box, key] of [[c.found, "as_found"], [c.adj, "after_adj"]])
-          if (box.value !== c.saved[key]) box.value = Rules.addInchMark(box.value, c.rangeIn.value);
+          if (box.value !== c.saved[key]) box.value = Rules.addUnit(box.value, c.rangeIn.value, tool.deviation);
       if (!Rules.parseIso(date.input.value)) return formError(errors, "Enter the date of the calibration.");
       // The whole tool: an item left blank isn't recorded (its due date stays)
       const doing = byItem ? sections.filter(sec => entry || !sectionBlank(sec)) : dues;
