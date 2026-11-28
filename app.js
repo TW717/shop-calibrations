@@ -19,7 +19,7 @@
   const STORE_WORK = "calcheck.work";        // the entries made here (locked)
   const STORE_WORK_INFO = "calcheck.workInfo";   // just {session, total, unsent}: readable before the PIN
   const FREE_TRIES = 5, WAIT_SECONDS = 60;
-  const APP_VERSION = "a37";                  // (shown on the login screen; the same as VERSION in sw.js)
+  const APP_VERSION = "a38";                  // (shown on the login screen; the same as VERSION in sw.js)
   const STATUSES = ["In Service", "Reference Only", "Damaged", "Removed from Service"];
 
   const app = document.getElementById("app");
@@ -230,7 +230,13 @@
 
   function entryResult(e) {
     if (e.kind === "custom") return "Entry";
-    return e.ranges.some(r => r.result === "fail") ? "Fail" : "Pass";
+    if (e.ranges.some(r => r.result === "fail")) return "Fail";
+    return e.ranges.some(r => Rules.saysAdjusted(r.remarks)) ? "Adjusted" : "Pass";
+  }
+
+  // A saved range's result in a word (Adjusted: its Remarks say so, as the desktop saves it)
+  function rangeResult(r) {
+    return r.result === "fail" ? "Fail" : Rules.saysAdjusted(r.remarks) ? "Adjusted" : "Pass";
   }
 
   // ---------- opening the file and logging in ----------
@@ -1079,19 +1085,41 @@
       const outNote = h("p", { class: "out-note" });       // (how far past the limit, as on the desktop)
       const shortNote = h("p", { class: "out-note short" });     // (a reading with fewer decimal places than the range)
       const pass = h("button", { type: "button", class: "toggle pass" }, "Pass");
+      const adjusted = h("button", { type: "button", class: "toggle adjusted" }, "Adjusted");
       const fail = h("button", { type: "button", class: "toggle fail" }, "Fail");
 
+      // Adjusted, as on the desktop: picked for a range put right (As Found outside, As Left back
+      // within) unless Pass is chosen instead; picked by hand for one adjusted within tolerance
+      const readingsAdjusted = () => Rules.rangeAdjusted(rangeIn.value, found.value, adj.value, deviation);
+      const plainPass = { on: false }, handAdjusted = { on: false };
+      if (entry && row.result === "pass") {     // (a saved entry: as its Remarks say)
+        plainPass.on = readingsAdjusted() && !Rules.saysAdjusted(row.remarks);
+        handAdjusted.on = Rules.saysAdjusted(row.remarks) && !readingsAdjusted();
+      }
+      const isAdjusted = () => row.result === "pass" && (handAdjusted.on || (readingsAdjusted() && !plainPass.on));
+      const resultWord = () => isAdjusted() ? "Adjusted" : { pass: "Pass", fail: "Fail" }[row.result] || "";
+
       function showResult() {
-        pass.setAttribute("aria-pressed", String(row.result === "pass"));
+        pass.setAttribute("aria-pressed", String(row.result === "pass" && !isAdjusted()));
+        adjusted.setAttribute("aria-pressed", String(isAdjusted()));
         fail.setAttribute("aria-pressed", String(row.result === "fail"));
       }
 
       function setResult(value) {
         row.result = value;
         if (["pass", "fail"].includes(value)) found.classList.remove("needs");     // (named by Save: ticked now)
-        remarks.value = Rules.remarksForResult(remarks.value, { pass: "Pass", fail: "Fail" }[value] || "");
+        remarks.value = Rules.remarksForResult(remarks.value, resultWord());
         showResult();
         syncAsLeft();
+      }
+
+      // (Remarks starting Pass / Adjusted follow the readings; anything else typed there is left alone)
+      function followReadings() {
+        const word = resultWord();
+        if (row.result === "pass" && Rules.splitLeadingResult(remarks.value)[0] === "pass"
+            && !remarks.value.trim().toLowerCase().startsWith(word.toLowerCase()))
+          remarks.value = Rules.remarksForResult(remarks.value, word);
+        showResult();
       }
 
       // As Left (a new calibration), as on the desktop: a Pass copies the As Found reading and
@@ -1116,7 +1144,17 @@
 
       function choose(value) {
         auto.byHand = true;
-        setResult(row.result === value ? "none" : value);
+        if (value === "adjusted") {
+          const on = isAdjusted();
+          plainPass.on = false;
+          handAdjusted.on = !on && !readingsAdjusted();       // (within tolerance all along: only by hand)
+          setResult(on ? "none" : "pass");
+          return;
+        }
+        const on = row.result === value && !(value === "pass" && isAdjusted());
+        plainPass.on = value === "pass" && readingsAdjusted() && !on;     // (Pass over Adjusted: kept)
+        handAdjusted.on = false;
+        setResult(on ? "none" : value);
       }
 
       // Pass / Fail chosen from the readings until someone picks one themselves: the As Left
@@ -1152,10 +1190,11 @@
       }
 
       pass.addEventListener("click", () => choose("pass"));
+      adjusted.addEventListener("click", () => choose("adjusted"));
       fail.addEventListener("click", () => choose("fail"));
-      found.addEventListener("input", () => { autoResult(); syncAsLeft(); checkTolerance(); });
-      adj.addEventListener("input", () => { autoResult(); syncAsLeft(); checkTolerance(); });
-      rangeIn.addEventListener("input", () => { autoResult(); checkTolerance(); });
+      found.addEventListener("input", () => { autoResult(); syncAsLeft(); checkTolerance(); followReadings(); });
+      adj.addEventListener("input", () => { autoResult(); syncAsLeft(); checkTolerance(); followReadings(); });
+      rangeIn.addEventListener("input", () => { autoResult(); checkTolerance(); followReadings(); });
       for (const [box, key] of [[found, "as_found"], [adj, "after_adj"]])     // 1.000 -> 1.000", 10.02 -> 10.02 V (typed now only)
         box.addEventListener("blur", () => {
           if (box.value === saved[key]) return;
@@ -1174,9 +1213,10 @@
           h("label", { class: "field compact" }, "Standard used", stdIn)),
         h("div", { class: "pair" }, h("label", { class: "field" }, "As Found", found), h("label", { class: "field" }, "As Left", adj)),
         outNote, shortNote,
-        h("div", { class: "pair", role: "group", "aria-label": `Result for ${row.range || `range ${i + 1}`}` }, pass, fail),
+        h("div", { class: "trio", role: "group", "aria-label": `Result for ${row.range || `range ${i + 1}`}` },
+          pass, adjusted, fail),
         h("label", { class: "field" }, "Remarks", remarks));
-      return { row, card, rangeIn, stdIn, found, adj, remarks, saved, choose, asLeftMissing,
+      return { row, card, rangeIn, stdIn, found, adj, remarks, saved, choose, asLeftMissing, isAdjusted, plainPass,
                touched: () => !!(found.value.trim() || adj.value.trim() || ["pass", "fail"].includes(row.result)) };
     });
     // The whole tool: each item's heading above its ranges, with its Next due; one left blank isn't recorded
@@ -1224,7 +1264,7 @@
         if (Rules.outOfTolerance(c.rangeIn.value, c.found.value, deviation)) {
           const words = Rules.pastLimit(c.rangeIn.value, c.found.value, deviation) || limitWords;
           if (Rules.toleranceResult(c.rangeIn.value, c.adj.value, deviation) !== "pass") return [`${size(c)} As Found is ${words}.`, "red"];
-          adjusted.push([size(c), words]);
+          if (c.isAdjusted()) adjusted.push([size(c), words]);      // (not one marked Pass by hand)
         }
       }
       const waiting = cards.filter(c => !["pass", "fail"].includes(c.row.result));
@@ -1241,7 +1281,12 @@
       statusDot.className = `dot ${colour}`.trim();
       const done = cards.filter(c => ["pass", "fail"].includes(c.row.result)).length;
       const failed = cards.filter(c => c.row.result === "fail").length;
-      statusProgress.textContent = `${done} of ${plural(cards.length, "range")} entered${failed ? ` · ${failed} failed` : ""}`;
+      const adjustedCount = cards.filter(c => c.isAdjusted()).length;
+      const passed = cards.filter(c => c.row.result === "pass").length - adjustedCount;
+      // (then how they came out, as on the desktop: none shown at 0)
+      statusProgress.textContent = [`${done} of ${plural(cards.length, "range")} entered`,
+        passed ? `${passed} passed` : "", adjustedCount ? `${adjustedCount} adjusted` : "", failed ? `${failed} failed` : ""]
+        .filter(Boolean).join(" · ");
     }
     updateStatus();
 
@@ -1321,6 +1366,7 @@
         date: date.input.value, due_date: saving.map(dueOf).filter(Boolean).sort()[0] || "",
         ranges: saving.map(c => ({ range: c.rangeIn.value.trim(), standard: c.stdIn.value.trim(), as_found: c.found.value.trim(),
                                     after_adj: c.adj.value.trim(), result: c.row.result, remarks: c.remarks.value.trim(),
+                                    ...(c.plainPass.on && c.row.result === "pass" ? { plain_pass: true } : {}),
                                     ...(tool.items ? { item_id: c.row.item_id, due_date: dueOf(c) } : {}) })),
         note: "", status: "", status_before: "",
         by: entry ? entry.by : state.user.username, by_name: entry ? entry.by_name : state.user.name,
@@ -1451,7 +1497,7 @@
               h("span", { class: "line-main" },
                 h("span", {}, [tool && r.item_id && itemOf(tool, r.item_id) ? itemLabel(itemOf(tool, r.item_id)) : "", r.range, r.standard].filter(Boolean).join(" · ")),
                 h("span", {}, `As Found ${r.as_found || "–"} · As Left ${r.after_adj || "–"}${r.remarks ? ` · ${r.remarks}` : ""}`)),
-              h("span", { class: `result ${r.result === "fail" ? "Fail" : "Pass"}` }, r.result === "fail" ? "Fail" : "Pass")))))));
+              h("span", { class: `result ${rangeResult(r)}` }, rangeResult(r))))))));
   }
 
   // ---------- Send Results ----------

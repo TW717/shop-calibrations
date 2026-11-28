@@ -221,14 +221,26 @@ const Rules = (() => {
     return ['"', "″"].includes(unit) ? text + unit : `${text} ${unit}`;
   }
 
-  // Remarks starting with the word Pass or Fail -> ['pass'/'fail', the rest]; else [null, text]
+  // Remarks starting with the word Pass, Adjusted or Fail -> ['pass'/'fail' (Adjusted is a pass),
+  // the rest]; else [null, text]
   function splitLeadingResult(text) {
     const stripped = (text || "").replace(/^\s+/, "");
-    for (const word of ["pass", "fail"]) {
+    for (const word of ["pass", "fail", "adjusted"]) {
       const after = stripped.slice(word.length, word.length + 1);
-      if (stripped.toLowerCase().startsWith(word) && !/^\p{L}$/u.test(after)) return [word, stripped.slice(word.length)];
+      if (stripped.toLowerCase().startsWith(word) && !/^\p{L}$/u.test(after))
+        return [word === "adjusted" ? "pass" : word, stripped.slice(word.length)];
     }
     return [null, text || ""];
+  }
+
+  // Put right: As Found outside the tolerance, As Left back within (helpers.py range_adjusted)
+  function rangeAdjusted(nominalText, asFoundText, asLeftText, deviation) {
+    return outOfTolerance(nominalText, asFoundText, deviation) && toleranceResult(nominalText, asLeftText, deviation) === "pass";
+  }
+
+  // Remarks that say Adjusted (the word the desktop saves for a range adjusted)
+  function saysAdjusted(text) {
+    return /^\s*adjusted(?!\p{L})/iu.test(text || "");
   }
 
   // The remarks after ticking Pass or Fail (or un-ticking: word '')
@@ -343,6 +355,6 @@ const Rules = (() => {
   }
 
   return { parseMeasurement, parseDeviation, toleranceResult, calibrationResult, decimalPlaces, readingTooShort, outOfTolerance, pastLimit, readingGiven, addInchMark, addUnit, splitLeadingResult,
-           remarksForResult, intervalIsNever, dueFromInterval, parseIso, today,
+           remarksForResult, rangeAdjusted, saysAdjusted, intervalIsNever, dueFromInterval, parseIso, today,
            toC, fromC, conditionNumber, tidy, toolRange, conditionProblems };
 })();
